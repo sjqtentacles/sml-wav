@@ -21,6 +21,16 @@ struct
       val () = H.checkInt "saw length"
                  (50, Array.length (W.saw { freq = 2.0, dur = 0.5, rate = 100 }))
 
+      (* 0.7 * 44100.0 and 2.01 * 8000.0 evaluate to just under a whole number *)
+      val () = H.section "whole-sample durations are not cut short"
+      fun spec (dur, rate) = { freq = 1.0, dur = dur, rate = rate }
+      val () = H.checkInt "sine 0.7 s at 44100" (30870, Array.length (W.sine (spec (0.7, 44100))))
+      val () = H.checkInt "saw 2.01 s at 8000" (16080, Array.length (W.saw (spec (2.01, 8000))))
+      val () = H.checkInt "square 0.29 s at 100" (29, Array.length (W.square (spec (0.29, 100))))
+      val () = H.checkInt "a partial sample is still dropped"
+                 (7, Array.length (W.saw (spec (0.00099, 8000))))
+      val () = H.checkInt "negative duration is empty" (0, Array.length (W.saw (spec (~1.0, 8000))))
+
       (* ---- sine sample-exact at quarter phases (freq=1, rate=4) ----
          phase j/4 -> sin(pi*j/2): [0, 1, 0, ~1] *)
       val () = H.section "sine known phases"

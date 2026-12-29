@@ -50,6 +50,8 @@ sig
   (* --- oscillators ---
 
      Each builds a single-channel `real array` of `floor (dur * rate)` samples.
+     Here and in `Adsr` a product within a millionth of a sample under a whole
+     number counts as that number, so 0.7 s at 44100 Hz is 30870 samples.
      Sample j has phase `freq * j / rate` (cycles); `freq`/`dur` in seconds,
      `rate` in Hz.  `saw` and `square` are exact (no transcendentals); `sine`
      uses `Math.sin`. *)

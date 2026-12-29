@@ -26,7 +26,7 @@ compilers.*
 
 ## Status
 
-- 113 assertions, green on MLton and Poly/ML.
+- 122 assertions, green on MLton and Poly/ML.
 - Basis-library only; deterministic across compilers (encoded `.wav` and the
   demo PNGs are byte-identical run to run **and** between MLton and Poly/ML).
 - Vendors `sml-fft` + `sml-complex` (Layout B), so the repo builds standalone.
@@ -134,6 +134,9 @@ val biquadHighpass : { cutoff : real, q : real, rate : int } -> real array -> re
   Poly/ML. Samples exactly on the grid (`k / S`) round-trip losslessly.
 - **Oscillators**: `saw` and `square` use only exact arithmetic; `sine` uses
   `Math.sin`. Sample `j` has phase `freq * j / rate` cycles.
+- **Lengths** are `floor (dur * rate)` samples. A product within a millionth of
+  a sample under a whole number counts as that number, so binary rounding does
+  not cost a sample (0.7 s at 44100 Hz is 30870).
 - **Filters** are RBJ audio-EQ-cookbook biquads run in Direct Form I from zero
   initial state; `biquadLowpass`/`biquadHighpass` return a pure
   `signal -> signal` function.

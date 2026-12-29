@@ -201,7 +201,10 @@ struct
   (* oscillators                                                        *)
   (* ------------------------------------------------------------------ *)
 
-  fun numSamples (dur, rate) = Int.max (0, Real.floor (dur * real rate))
+  (* Whole samples in a time span. The product can land just under a whole
+     number (0.7 * 44100.0 < 30870.0), so a millionth of a sample is added
+     before flooring. *)
+  fun numSamples (dur, rate) = Int.max (0, Real.floor (dur * real rate + 1E~6))
 
   fun frac x = x - Real.realFloor x
 
@@ -262,9 +265,9 @@ struct
 
     fun envCore ({ attack, decay, sustain, release } : t, rate, n) =
       let
-        val aN = Int.max (0, Real.floor (attack  * real rate))
-        val dN = Int.max (0, Real.floor (decay   * real rate))
-        val rN = Int.max (0, Real.floor (release * real rate))
+        val aN = numSamples (attack, rate)
+        val dN = numSamples (decay, rate)
+        val rN = numSamples (release, rate)
         (* Attack and release must both fit; when they do not, shorten both in
            proportion so the note still sounds and still fades out. *)
         val (aN, rN) =
@@ -292,7 +295,7 @@ struct
       end
 
     fun envelope params { rate, dur } =
-      envCore (params, rate, Int.max (0, Real.floor (dur * real rate)))
+      envCore (params, rate, numSamples (dur, rate))
 
     fun apply params rate signal =
       let

@@ -77,5 +77,15 @@ struct
       val () = checkReal "release = 0 leaves the attack slope alone" (0.49, last c)
       val () = H.checkInt "empty note" (0,
                  Array.length (A.envelope env { rate = 1000, dur = 0.0 }))
+
+      (* 0.29 * 100.0 evaluates to just under 29 *)
+      val () = H.section "segment lengths are not cut short by rounding"
+      val () = H.checkInt "envelope 0.7 s at 44100" (30870,
+                 Array.length (A.envelope env { rate = 44100, dur = 0.7 }))
+      val a29 = A.envelope { attack = 0.29, decay = 0.29, sustain = 0.5, release = 0.29 }
+                  { rate = 100, dur = 1.0 }
+      val () = checkReal "attack takes 29 samples" (28.0 / 29.0, at (a29, 28))
+      val () = checkReal "decay takes 29 samples" (1.0 - 0.5 * 28.0 / 29.0, at (a29, 57))
+      val () = checkReal "release takes 29 samples" (0.5 / 29.0, at (a29, 99))
     in () end
 end
