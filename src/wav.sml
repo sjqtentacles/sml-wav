@@ -28,8 +28,11 @@ struct
     | scaleOf 32 = 2147483647.0
     | scaleOf _  = raise Wav "unsupported bit depth"
 
-  (* Round-half-up to a signed integer code; deterministic across compilers. *)
-  fun encodeSample (bits, s) = Real.floor (clampS s * scaleOf bits + 0.5)
+  (* Round-half-up to a signed integer code; deterministic across compilers.
+     `i` is the sample index, for the error message only. *)
+  fun encodeSample (bits, i, s) =
+    if Real.isNan s then raise Wav ("NaN sample at index " ^ Int.toString i)
+    else Real.floor (clampS s * scaleOf bits + 0.5)
 
   (* ------------------------------------------------------------------ *)
   (* encode                                                             *)
@@ -46,7 +49,10 @@ struct
                else ()
       val bps      = bits div 8
       val dataSize = n * bps
-      val total    = 44 + dataSize
+      (* RIFF chunks are word-aligned: an odd-sized data chunk is followed by a
+         zero pad byte, counted in the RIFF size but not in the chunk size. *)
+      val padded   = dataSize + dataSize mod 2
+      val total    = 44 + padded
       val out      = Word8Array.array (total, 0w0)
 
       fun pb (i, b) = Word8Array.update (out, i, Word8.fromInt (b mod 256))
@@ -69,7 +75,7 @@ struct
         end
 
       val () = putTag (0, "RIFF")
-      val () = putU32 (4, 36 + dataSize)
+      val () = putU32 (4, 36 + padded)
       val () = putTag (8, "WAVE")
       val () = putTag (12, "fmt ")
       val () = putU32 (16, 16)             (* PCM fmt chunk body size *)
@@ -84,7 +90,7 @@ struct
 
       fun loop i =
         if i >= n then ()
-        else ( putSample (44 + i * bps, encodeSample (bits, Array.sub (samples, i)))
+        else ( putSample (44 + i * bps, encodeSample (bits, i, Array.sub (samples, i)))
              ; loop (i + 1) )
       val () = loop 0
     in
@@ -102,8 +108,10 @@ struct
       val len = Word8Vector.length v
       fun byte i = Word8.toInt (Word8Vector.sub (v, i))
       fun u16 i = byte i + byte (i + 1) * 256
+      (* LargeInt: a full 32-bit field does not fit MLton's default int. *)
       fun u32 i =
-        byte i + byte (i + 1) * 256 + byte (i + 2) * 65536 + byte (i + 3) * 16777216
+        LargeInt.fromInt (byte i + byte (i + 1) * 256 + byte (i + 2) * 65536)
+        + LargeInt.fromInt (byte (i + 3)) * 16777216
       fun tag i = String.implode (List.tabulate (4, fn k => Char.chr (byte (i + k))))
 
       val () = if len < 12 then raise Wav "input too short for a WAVE header"
@@ -117,9 +125,12 @@ struct
         else
           let
             val id   = tag off
-            val sz   = u32 (off + 4)
             val body = off + 8
-            val fmt'  = if id = "fmt " then SOME body else fmt
+            (* A size running past the end of the input (e.g. the 0xFFFFFFFF
+               that stream writers emit) means "up to the end". *)
+            val sz   = LargeInt.toInt
+                         (LargeInt.min (u32 (off + 4), LargeInt.fromInt (len - body)))
+            val fmt'  = if id = "fmt " then SOME (body, sz) else fmt
             val data' = if id = "data" then SOME (body, sz) else data
             val next  = body + sz + (sz mod 2)   (* chunks are word-aligned *)
           in
@@ -128,18 +139,36 @@ struct
             | _ => scan (next, fmt', data')
           end
       val (fmtO, dataO) = scan (12, NONE, NONE)
-      val fmt = case fmtO of SOME f => f | NONE => raise Wav "missing fmt chunk"
-      val (dataOff, dataSz0) =
+      val (fmt, fmtSz) =
+        case fmtO of SOME f => f | NONE => raise Wav "missing fmt chunk"
+      val () = if fmtSz < 16 then raise Wav "fmt chunk too short" else ()
+      val (dataOff, dataSz) =
         case dataO of SOME d => d | NONE => raise Wav "missing data chunk"
 
+      (* Integer PCM only: tag 1, or WAVE_FORMAT_EXTENSIBLE (0xFFFE) whose
+         sub-format GUID is KSDATAFORMAT_SUBTYPE_PCM. *)
+      val pcmGuid = [ 1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113 ]
+      val isPcm =
+        case u16 fmt of
+          1     => true
+        | 65534 => fmtSz >= 40
+                   andalso List.tabulate (16, fn k => byte (fmt + 24 + k)) = pcmGuid
+        | _     => false
+      val () = if isPcm then () else raise Wav "unsupported format tag"
+
       val channels = u16 (fmt + 2)
-      val rate     = u32 (fmt + 4)
+      val () = if channels < 1 then raise Wav "channels must be >= 1" else ()
+      val rate =
+        let val r = u32 (fmt + 4) in
+          if r >= 1 andalso r <= 2147483647 then LargeInt.toInt r
+          else raise Wav "sample rate out of range"
+        end
       val bits     = u16 (fmt + 14)
       val bps      = bits div 8
       val () = if bps = 0 then raise Wav "bad bit depth in fmt chunk" else ()
 
-      val dataSz   = Int.min (dataSz0, len - dataOff)
-      val nSamples = dataSz div bps
+      (* whole frames only: a truncated final frame is dropped *)
+      val nSamples = dataSz div (bps * channels) * channels
       val scale    = scaleOf bits
 
       fun sampleAt k =
@@ -236,17 +265,28 @@ struct
         val aN = Int.max (0, Real.floor (attack  * real rate))
         val dN = Int.max (0, Real.floor (decay   * real rate))
         val rN = Int.max (0, Real.floor (release * real rate))
+        (* Attack and release must both fit; when they do not, shorten both in
+           proportion so the note still sounds and still fades out. *)
+        val (aN, rN) =
+          if rN = 0 orelse real aN + real rN <= real n then (aN, rN)
+          else
+            let val a = Real.floor (real n * (real aN / (real aN + real rN)))
+            in (a, n - a) end
         val sStart = n - rN
-        fun g i =
+        (* the gain before release starts *)
+        fun held i =
           if i < aN then
             (if aN = 0 then 1.0 else real i / real aN)                 (* attack *)
           else if i < aN + dN then
             (if dN = 0 then sustain
              else 1.0 - (1.0 - sustain) * (real (i - aN) / real dN))   (* decay *)
-          else if i < sStart then sustain                             (* sustain *)
-          else
-            (if rN = 0 then 0.0
-             else sustain * (1.0 - real (i - sStart) / real rN))       (* release *)
+          else sustain                                                (* sustain *)
+        (* release from the level reached, which is above or below `sustain`
+           when the note ends during the attack or decay *)
+        val top = held sStart
+        fun g i =
+          if i < sStart then held i
+          else top * (1.0 - real (i - sStart) / real rN)              (* release *)
       in
         Array.tabulate (n, g)
       end

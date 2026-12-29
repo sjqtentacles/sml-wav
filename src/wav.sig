@@ -34,10 +34,14 @@ sig
   (* --- WAV container I/O --- *)
 
   (* Decode a little-endian PCM WAVE blob (8/16/24/32-bit integer samples) into
-     normalized reals.  Skips unknown chunks; raises `Wav` on a bad header. *)
+     normalized reals.  Skips unknown chunks; raises `Wav` on a bad header or
+     a non-integer-PCM format tag (float, mu-law, ...).  A `data` size that
+     runs past the end of the input is clamped to it, and an incomplete final
+     frame is dropped. *)
   val decode : Word8Vector.vector -> pcm
 
-  (* Encode as 16-bit PCM WAVE (the default).  Equivalent to `encodeBits 16`. *)
+  (* Encode as 16-bit PCM WAVE (the default).  Equivalent to `encodeBits 16`.
+     Raises `Wav` on a NaN sample. *)
   val encode : pcm -> Word8Vector.vector
 
   (* Encode as 16- or 24-bit PCM WAVE; any other depth raises `Wav`. *)
@@ -88,7 +92,10 @@ sig
     (* The gain curve over `floor (dur * rate)` samples: a linear attack
        0 -> 1, linear decay 1 -> sustain, a sustain hold, then a linear
        release sustain -> 0 occupying the final `floor (release * rate)`
-       samples.  Regions clamp gracefully when `dur` is short. *)
+       samples.  When `dur` is short the sustain hold goes first, then the
+       decay is cut off and the release starts from the level it reached; if
+       attack and release alone do not fit, both are shortened in proportion.
+       The curve therefore never jumps into its release. *)
     val envelope : t -> { rate : int, dur : real } -> real array
 
     (* Multiply a signal by the envelope generated for its own length at
