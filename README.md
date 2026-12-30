@@ -26,7 +26,7 @@ compilers.*
 
 ## Status
 
-- 83 assertions, green on MLton and Poly/ML.
+- 122 assertions, green on MLton and Poly/ML.
 - Basis-library only; deterministic across compilers (encoded `.wav` and the
   demo PNGs are byte-identical run to run **and** between MLton and Poly/ML).
 - Vendors `sml-fft` + `sml-complex` (Layout B), so the repo builds standalone.
@@ -119,8 +119,13 @@ val biquadHighpass : { cutoff : real, q : real, rate : int } -> real array -> re
   array length is a whole multiple of `channels`.
 - **On disk**: a little-endian Microsoft WAVE blob — a `RIFF` chunk holding a
   16-byte PCM `fmt ` chunk and a `data` chunk. `decode` skips unknown chunks
-  and handles 8/16/24/32-bit integer samples; `encode`/`encodeBits` emit 16- or
-  24-bit PCM.
+  and handles 8/16/24/32-bit integer samples; any other format tag (float,
+  mu-law, ...) raises `Wav`. A `data` size running past the end of the input is
+  clamped to it. `encode`/`encodeBits` emit 16- or 24-bit PCM and raise `Wav` on
+  a NaN sample.
+- **ADSR on short notes**: the release starts from whatever level the attack or
+  decay has reached. If attack and release do not both fit, both are shortened
+  in proportion.
 - **Quantization** is symmetric fixed-point: a sample `s` becomes the code
   `floor (clamp (s, ~1, 1) * S + 0.5)` with `S = 32767` (16-bit) or `8388607`
   (24-bit), and a code `k` decodes back to `k / S`. Rounding uses
@@ -129,6 +134,9 @@ val biquadHighpass : { cutoff : real, q : real, rate : int } -> real array -> re
   Poly/ML. Samples exactly on the grid (`k / S`) round-trip losslessly.
 - **Oscillators**: `saw` and `square` use only exact arithmetic; `sine` uses
   `Math.sin`. Sample `j` has phase `freq * j / rate` cycles.
+- **Lengths** are `floor (dur * rate)` samples. A product within a millionth of
+  a sample under a whole number counts as that number, so binary rounding does
+  not cost a sample (0.7 s at 44100 Hz is 30870).
 - **Filters** are RBJ audio-EQ-cookbook biquads run in Direct Form I from zero
   initial state; `biquadLowpass`/`biquadHighpass` return a pure
   `signal -> signal` function.

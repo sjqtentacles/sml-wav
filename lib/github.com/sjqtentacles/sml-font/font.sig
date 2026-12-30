@@ -9,9 +9,10 @@
    opaque block and writes it into a copy of the destination image (the input
    image is never mutated).
 
-   Everything here is total and deterministic: parsing, glyph lookup, measuring,
-   and drawing all produce byte-identical results under MLton and Poly/ML.
-   Malformed BDF input raises `Font`. *)
+   Everything here is deterministic: parsing, glyph lookup, measuring, and
+   drawing all produce byte-identical results under MLton and Poly/ML.
+   Malformed BDF input raises `Font`, and so does a size, offset or advance
+   beyond 4096 pixels; lookup and drawing accept any argument. *)
 
 signature FONT =
 sig
@@ -29,7 +30,8 @@ sig
   val glyph : font -> char -> { w : int, h : int, bits : bool array }
 
   (* Draw `text` into a copy of `img` with the glyph origin (top-left of the
-     first glyph cell) at (x, y).  Each on-pixel becomes a `scale`x`scale`
+     first glyph cell) at (x, y).  The baseline is FONT_ASCENT pixels below the
+     top of the cell and each bitmap is placed by its BBX offsets.  Each on-pixel becomes a `scale`x`scale`
      opaque block of `color`; off-pixels are left untouched.  Drawing is clipped
      to the image bounds, so off-screen text is safe.  Newlines ('\n') move to
      the next line (advancing y by the font height) and reset x.  Advancing uses
@@ -55,6 +57,6 @@ sig
   (* Advance width in pixels of a single character (BDF DWIDTH). *)
   val advance : font -> char -> int
 
-  (* Number of glyphs defined in the font. *)
+  (* Number of glyphs defined in the font; a repeated encoding counts once. *)
   val numGlyphs : font -> int
 end

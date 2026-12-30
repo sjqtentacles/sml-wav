@@ -24,13 +24,19 @@ sig
 
   (* A plottable data set.  Numeric series (`Line`, `Scatter`, `Hist`) live on a
      numeric x-axis; `Bar` is categorical and is laid out at integer slots
-     0, 1, 2, ... with the supplied labels under each bar.  `Hist` bins its
-     samples into equal-width buckets over their range. *)
+     0, 1, 2, ... with the supplied labels under each bar.  A chart with a `Bar`
+     shows those labels on its x-axis in place of numbers, cut to the slot width;
+     several `Bar` series stand side by side in each slot, which takes its label
+     from the first of them.  `Hist` bins its samples into equal-width buckets
+     over their range.  The labels of a `Pie` appear in the legend with their
+     percentages, cut to keep the legend within half the panel; a chart of pies only has no axes. *)
   datatype series =
       Line    of (real * real) list   (* connected points, in list order *)
     | Bar     of (string * real) list (* labelled bars from a zero baseline *)
     | Scatter of (real * real) list   (* discrete points (drawn as marks) *)
     | Hist    of real list            (* samples, auto-binned into buckets *)
+    | Area    of (real * real) list   (* line filled down to the zero baseline *)
+    | Pie     of (string * real) list (* labelled wedges, sized by |value| *)
 
   (* Axis decoration.  `xlabel`/`ylabel` are drawn beside their axes ("" hides
      them); `grid` toggles the light gridlines at each tick. *)
@@ -48,7 +54,9 @@ sig
     , legend : bool }
 
   (* Render a chart to an RGBA8 image.  Degenerate inputs are handled gracefully
-     (empty series, flat data, zero/negative sizes clamp to a 1x1 image). *)
+     (empty series, flat data, zero/negative sizes clamp to a 1x1 image).
+     NaN and infinite values are left out: a line or area breaks at them, and a
+     point, bar, sample or wedge is not drawn. *)
   val render : chart -> Image.image
 
   (* --- pure layout maths (deterministic, no rendering) --- *)
@@ -60,13 +68,18 @@ sig
   (* `niceNum (x, round)` returns a "nice" number near x: a value of the form
      1, 2, 5 (or 10) times a power of ten.  When `round` is true the closest
      nice number is chosen; otherwise the smallest nice number >= x.  `x` must
-     be positive; non-positive x yields 0.0.  Heckbert's algorithm, computed
+     be positive; a non-positive or non-finite x
+     yields 0.0, and x itself is returned when the nice number above it is too
+     large to represent.  Heckbert's algorithm, computed
      with integer powers of ten only (bit-stable across compilers). *)
   val niceNum : real * bool -> real
 
   (* `niceAxis (lo, hi, target)` fits a nice axis covering [lo, hi] with about
      `target` ticks: it returns the rounded-out bounds and the step between
-     ticks.  Flat input (hi = lo) is padded to a unit interval first. *)
+     ticks.  A bound within rounding error of a tick stays on that tick.  Flat
+     input (hi = lo) is padded to a unit interval first (to more from 1E15 up,
+     where half a unit is lost).  A non-finite bound gives the axis of [0, 1],
+     and a range above 1E307 gets a tick at lo, middle and hi. *)
   val niceAxis : real * real * int -> { lo : real, hi : real, step : real }
 
   (* The tick values for `niceAxis (lo, hi, target)`, from the nice low bound up
@@ -74,8 +87,9 @@ sig
   val ticks : real * real * int -> real list
 
   (* Data extent (min, max) of a list of reals.  The empty list yields (0, 1);
-     a flat/singleton list is padded by 1 on each side so the range is never
-     zero-width. *)
+     a flat/singleton list is padded by 1 on each side (by a thousandth of its
+     magnitude from 1E15 up) so the range is never zero-width.  Non-finite
+     values are ignored. *)
   val extent : real list -> real * real
 
   (* Linear map of a value from the data interval [dlo, dhi] onto the pixel
