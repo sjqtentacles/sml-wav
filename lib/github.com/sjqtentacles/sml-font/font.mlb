@@ -2,9 +2,13 @@
  * pulls in sml-image + sml-inflate + sml-color) plus the font sources.
  * Consumers reference this file.
  *
+ * font5x7.sml (structure Font5x7, the bundled font as a value) is optional:
+ * it depends on font.sig + font.sml and nothing depends on it.
+ *
  * The dependency .mlb is brought in WITHOUT a `local` wrapper so consumers can
  * `open Image`/`Raster` alongside Font. *)
 $(SML_LIB)/basis/basis.mlb
 ../sml-raster/sources.mlb
 font.sig
 font.sml
+font5x7.sml
